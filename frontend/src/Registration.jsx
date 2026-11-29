@@ -2,13 +2,18 @@
 import { useState } from "react";
 import "./Registration.css";
 
-function Registration({ onBack }) {
+function Registration({ onBack, onRegistered }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [ageGroup, setAgeGroup] = useState("");
   const [availability, setAvailability] = useState("");
   const [interests, setInterests] = useState([]);
   const [submitted, setSubmitted] = useState(false);
+  const [emailConfigured, setEmailConfigured] = useState(false);
+  const [emailSent, setEmailSent] = useState(false);
+  const [newProfile, setNewProfile] = useState(false);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const interestOptions = [
     "Sports",
@@ -29,7 +34,7 @@ function Registration({ onBack }) {
     }
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
     if (interests.length === 0) {
@@ -37,7 +42,27 @@ function Registration({ onBack }) {
       return;
     }
 
-    setSubmitted(true);
+    setSaving(true);
+    setError("");
+    try {
+      const response = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, ageGroup, availability, interests }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not create your profile.");
+      localStorage.setItem("nearbyUserId", result.user.id);
+      setEmailConfigured(result.emailConfigured);
+      setEmailSent(result.emailSent === true);
+      setNewProfile(response.status === 201);
+      onRegistered?.(result.user);
+      setSubmitted(true);
+    } catch (submitError) {
+      setError(submitError.message || "Could not reach the server. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   if (submitted) {
@@ -48,12 +73,21 @@ function Registration({ onBack }) {
 
           <h2>You're all set, {name}!</h2>
 
-          <p>Your preferences have been collected successfully.</p>
+          <p>Your profile and preferences have been saved.</p>
 
-          <p className="success-note">
-            Next, we'll use these interests to find activities
-            that match you.
+          <p className={`email-result ${emailSent ? "email-result-success" : "email-result-warning"}`} role="status">
+            {emailSent ? (
+              <>Welcome email sent to <strong>{email}</strong>. Check your inbox and spam folder.</>
+            ) : !emailConfigured ? (
+              <>Your profile is saved, but no welcome email was sent to <strong>{email}</strong> because the backend email service is not configured. Add your SMTP settings to <code>backend/.env</code> and restart the backend.</>
+            ) : newProfile ? (
+              <>Your profile is saved, but the welcome email could not be delivered to <strong>{email}</strong>. Check the backend mail configuration and try again.</>
+            ) : (
+              <>Your profile is saved. A welcome email is sent only once per profile, so it was not sent again to <strong>{email}</strong>.</>
+            )}
           </p>
+
+          <p className="success-note">Your activity recommendations are ready based on your preferences.</p>
 
           <button
             className="registration-submit"
@@ -133,6 +167,8 @@ function Registration({ onBack }) {
             ))}
           </div>
 
+          {error && <p className="form-error" role="alert">{error}</p>}
+
           <label>When are you usually available?</label>
           <select
             value={availability}
@@ -145,8 +181,8 @@ function Registration({ onBack }) {
             <option value="Both">Both weekdays and weekends</option>
           </select>
 
-          <button type="submit" className="registration-submit">
-            Create my profile →
+          <button type="submit" className="registration-submit" disabled={saving}>
+            {saving ? "Saving your profile…" : "Create my profile →"}
           </button>
         </form>
       </div>

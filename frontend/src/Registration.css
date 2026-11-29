@@ -128,6 +128,16 @@
   background: #285b49;
 }
 
+.registration-submit:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.form-error {
+  color: #9a382e;
+  font-size: 13px;
+}
+
 .success-card {
   text-align: center;
   padding: 50px 35px;
@@ -150,6 +160,29 @@
   font-size: 14px;
   line-height: 1.6;
   margin: 15px 0;
+}
+
+.email-result {
+  margin: 20px 0 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.email-result-success {
+  color: #173d33;
+  background: #eaf3e8;
+}
+
+.email-result-warning {
+  color: #684a1b;
+  background: #fbf2df;
+}
+
+.email-result code {
+  font-size: 0.92em;
 }
 
 @media (max-width: 600px) {
