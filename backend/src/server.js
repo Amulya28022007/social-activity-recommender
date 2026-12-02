@@ -3,7 +3,14 @@ import { createEmailService } from './emailService.js';
 import { createEmailWorkflows } from './emailWorkflows.js';
 import { createNotificationScheduler } from './notificationScheduler.js';
 import { createAuthService, createRequireAuth } from './auth.js';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createDatabaseStore } from './database.js';
+import { seedDemoActivities } from './seedActivities.js';
+import { activitiesWithinPreferredDistance, recommendActivities } from './recommendations.js';
+import { createActivity, updateActivity, deleteActivity, cancelActivityRegistration, setActivityReaction, markAttendance, saveFeedback, publicActivityListings } from './activityService.js';
+import { registerActivityWithConfirmation, resendActivityRegistrationConfirmation, sendActivityRegistrationOtp, verifyActivityRegistrationOtp, registrationEmailKey } from './activityRegistrationService.js';
+import { clearUserLocation, updateUserLocation } from './locationService.js';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,56 +23,43 @@ try {
   }
 } catch (error) { if (error.code !== 'ENOENT') throw error; }
 const dataPath = path.join(here, '..', 'data', 'db.json');
+const store = createDatabaseStore({ dataPath });
+await store.connect();
+const { loadDb, saveDb } = store;
+const db = await loadDb();
+for (const collection of ['users', 'activities', 'searches', 'activityRegistrations', 'interactions', 'sentNotifications', 'emailEvents', 'revokedTokens']) db[collection] ||= [];
+const allowedRadiiKm = [2, 5, 10, 15, 25, 50];
+let migratedProfileRadii = false;
+for (const user of db.users) {
+  if (allowedRadiiKm.includes(Number(user.preferredDistanceKm))) continue;
+  const previous = Number(user.preferredDistanceKm) || 25;
+  user.preferredDistanceKm = allowedRadiiKm.reduce((closest, radius) => Math.abs(radius - previous) < Math.abs(closest - previous) ? radius : closest, 25);
+  migratedProfileRadii = true;
+}
+const seededActivities = seedDemoActivities(db);
+if (migratedProfileRadii || seededActivities.inserted.length || seededActivities.repaired.length) await saveDb(db);
+let activities = db.activities;
 const app = express();
-app.use(express.json({ limit: '32kb' }));
-
-const activities = [
-  { id: 'badminton-buddies', title: 'Badminton Buddies', category: 'Sports', location: 'Whitefield', startsAt: '2026-12-05T17:00:00+05:30', description: 'Meet new people and enjoy a friendly badminton session.' },
-  { id: 'coffee-conversations', title: 'Coffee & Conversations', category: 'Hangout', location: 'Brookefield', startsAt: '2026-12-06T16:00:00+05:30', description: 'A relaxed coffee meetup to connect with new people.' },
-  { id: 'beginner-art-workshop', title: 'Beginner Art Workshop', category: 'Workshops', location: 'Marathahalli', startsAt: '2026-12-12T11:00:00+05:30', description: 'Explore your creative side in a beginner-friendly session.' },
-  { id: 'indie-music-evening', title: 'Indie Music Evening', category: 'Music', location: 'Indiranagar', startsAt: '2026-12-13T18:30:00+05:30', description: 'Discover local artists and enjoy a laid-back live set.' },
-  { id: 'street-food-walk', title: 'Bengaluru Street Food Walk', category: 'Food', location: 'VV Puram', startsAt: '2026-12-19T17:30:00+05:30', description: 'Sample local favorites with a small group of food lovers.' },
-  { id: 'sunrise-trail', title: 'Sunrise Nature Trail', category: 'Adventure', location: 'Nandi Hills', startsAt: '2026-12-20T05:30:00+05:30', description: 'Start the day outdoors on an easy guided hike.' },
-  { id: 'tech-build-night', title: 'Community Build Night', category: 'Technology', location: 'Koramangala', startsAt: '2026-12-26T16:00:00+05:30', description: 'Bring an idea, meet makers, and build something together.' },
-  { id: 'weekend-football', title: 'Weekend Football', category: 'Sports', location: 'HSR Layout', startsAt: '2026-12-27T08:00:00+05:30', description: 'A casual, all-levels game followed by breakfast.' },
-];
-
-let dbCache;
-let dbLoadPromise;
-async function loadDb() {
-  if (dbCache) return dbCache;
-  if (!dbLoadPromise) {
-    dbLoadPromise = (async () => {
-      try { return JSON.parse(await readFile(dataPath, 'utf8')); }
-      catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        return { users: [], searches: [], sentNotifications: [] };
-      }
-    })();
+const allowedOrigins = new Set((process.env.FRONTEND_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map((origin) => origin.trim()).filter(Boolean));
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   }
-  dbCache = await dbLoadPromise;
-  dbCache.users ||= [];
-  dbCache.searches ||= [];
-  dbCache.sentNotifications ||= [];
-  return dbCache;
-}
-let writeQueue = Promise.resolve();
-function saveDb(db) {
-  writeQueue = writeQueue.catch(() => {}).then(async () => {
-    await mkdir(path.dirname(dataPath), { recursive: true });
-    const tempPath = `${dataPath}.${process.pid}.tmp`;
-    await writeFile(tempPath, JSON.stringify(db, null, 2), { mode: 0o600 });
-    await rename(tempPath, dataPath);
-  });
-  return writeQueue;
-}
+  if (req.method === 'OPTIONS') return res.sendStatus(origin && allowedOrigins.has(origin) ? 204 : 403);
+  next();
+});
+app.use(express.json({ limit: '32kb' }));
 const normalized = (value = '') => value.toLowerCase().replace(/hangouts?/g, 'hangout').trim();
 const isUpcoming = (activity) => new Date(activity.startsAt) > new Date();
 function rankActivities(user, searches = []) {
   const interests = (user?.interests || []).map(normalized);
   const terms = searches.flatMap((search) => search.query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
-  return activities.filter(isUpcoming).map((activity) => {
-    const haystack = `${activity.title} ${activity.category} ${activity.location} ${activity.description}`.toLowerCase();
+  return activities.filter((activity) => activity.status === 'published' && isUpcoming(activity)).map((activity) => {
+    const haystack = `${activity.title} ${activity.category} ${activity.location} ${activity.venue} ${activity.address} ${activity.description}`.toLowerCase();
     const category = normalized(activity.category);
     const interestScore = interests.some((interest) => category.includes(interest) || interest.includes(category)) ? 5 : 0;
     const searchScore = terms.reduce((score, term) => score + (haystack.includes(term) ? 1 : 0), 0);
@@ -127,7 +121,90 @@ if (isDevelopment) {
     }
   });
 }
-app.get('/api/activities', (_req, res) => res.json(activities.filter(isUpcoming)));
+app.get('/api/activities', (req, res) => {
+  const list = publicActivityListings(db, { category: req.query.category, search: req.query.search });
+  res.json({ activities: list });
+});
+app.get('/api/activities/nearby', requireAuth, (req, res) => {
+  const activities = activitiesWithinPreferredDistance({ user: req.authUser, activities: db.activities });
+  res.json({ activities, preferredDistanceKm: Number(req.authUser.preferredDistanceKm) || 25, locationRequired: !req.authUser.location });
+});
+app.get('/api/activities/:activityId', (req, res) => {
+  const activity = db.activities.find((item) => item.id === req.params.activityId && item.status === 'published' && isUpcoming(item));
+  if (!activity) return res.status(404).json({ error: 'Activity not found.' });
+  res.json({ activity: { ...activity, isFull: activity.participantCount >= activity.capacity } });
+});
+app.post('/api/activities', requireAuth, async (req, res, next) => {
+  try {
+    const result = createActivity(db, req.authUser, req.body || {});
+    if (result.status !== 201) return res.status(result.status).json(result);
+    await saveDb(db);
+    res.status(201).json({ activity: result.activity });
+  } catch (error) { next(error); }
+});
+app.get('/api/organizer/activities', requireAuth, (req, res) => {
+  if (req.authUser.role !== 'organizer') return res.status(403).json({ error: 'Organizer access is required.' });
+  res.json({ activities: db.activities.filter((item) => item.organizerId === req.authUser.id && item.status !== 'deleted') });
+});
+app.get('/api/activities/:activityId/participants', requireAuth, (req, res) => {
+  const activity = db.activities.find((item) => item.id === req.params.activityId && item.status !== 'deleted');
+  if (!activity) return res.status(404).json({ error: 'Activity not found.' });
+  if (activity.organizerId !== req.authUser.id) return res.status(403).json({ error: 'You can only view participants for your activities.' });
+  const participants = db.activityRegistrations.filter((item) => item.activityId === activity.id && ['registered', 'attended'].includes(item.status))
+    .map((registration) => {
+      const user = db.users.find((item) => item.id === registration.userId);
+      // This contact data is returned only to the authenticated organizer who owns this activity.
+      return user && { id: user.id, name: registration.attendee?.name || user.name, email: registration.attendee?.email || user.email, phone: registration.attendee?.phone || '', ageGroup: registration.attendee?.ageGroup || user.ageGroup || '', status: registration.status, registeredAt: registration.registeredAt };
+    }).filter(Boolean);
+  res.json({ participants, participantCount: activity.participantCount, capacity: activity.capacity });
+});
+app.patch('/api/activities/:activityId', requireAuth, async (req, res, next) => {
+  try {
+    const result = updateActivity(db, req.authUser, req.params.activityId, req.body || {});
+    if (result.status !== 200) return res.status(result.status).json(result);
+    await saveDb(db);
+    res.json({ activity: result.activity });
+  } catch (error) { next(error); }
+});
+app.delete('/api/activities/:activityId', requireAuth, async (req, res, next) => {
+  try {
+    const result = deleteActivity(db, req.authUser, req.params.activityId);
+    if (result.status !== 200) return res.status(result.status).json(result);
+    await saveDb(db);
+    res.json({ activity: result.activity });
+  } catch (error) { next(error); }
+});
+app.get('/api/recommendations', requireAuth, (req, res) => {
+  const result = recommendActivities({ user: req.authUser, activities: db.activities, interactions: db.interactions, searches: db.searches });
+  res.json(result);
+});
+app.get('/api/me/activity-state', requireAuth, (req, res) => {
+  const registrations = db.activityRegistrations.filter((item) => item.userId === req.authUser.id && (!item.status || item.status === 'registered'));
+  const pendingConfirmationActivityIds = registrations.filter((registration) => {
+    const legacyKey = `activity-registration:${registration.id}`;
+    return !db.emailEvents.some((event) => [registrationEmailKey(registration), legacyKey].includes(event.key) && event.status === 'sent');
+  }).map((registration) => registration.activityId);
+  res.json({
+    interactions: db.interactions.filter((item) => item.userId === req.authUser.id),
+    registrations,
+    pendingConfirmationActivityIds,
+  });
+});
+app.patch('/api/profile/location', requireAuth, async (req, res, next) => {
+  try {
+    const result = updateUserLocation(req.authUser, req.body);
+    if (result.status !== 200) return res.status(result.status).json({ error: result.error });
+    await saveDb(db);
+    res.json({ location: result.location });
+  } catch (error) { next(error); }
+});
+app.delete('/api/profile/location', requireAuth, async (req, res, next) => {
+  try {
+    clearUserLocation(req.authUser);
+    await saveDb(db);
+    res.json({ location: null });
+  } catch (error) { next(error); }
+});
 app.post('/api/register', async (req, res, next) => {
   try {
     const { name, email, ageGroup, availability, interests } = req.body || {};
@@ -154,6 +231,36 @@ app.post('/api/auth/register', async (req, res, next) => {
 app.post('/api/auth/login', async (req, res, next) => {
   try {
     const result = await auth.login(await loadDb(), req.body || {});
+    const { status, ...body } = result;
+    res.status(status).json(body);
+  } catch (error) { next(error); }
+});
+app.post('/api/auth/legacy-password-setup/send-code', async (req, res, next) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+    if (!mailer.configured) return res.status(503).json({ error: 'Email verification is temporarily unavailable.' });
+    const db = await loadDb();
+    const user = db.users.find((item) => item.email === email);
+    if (!user || user.passwordHash) return res.status(202).json({ message: 'If an older passwordless profile exists for this address, a verification code has been sent.' });
+    const result = await workflows.sendOtp(db, email, { allowVerified: true });
+    if (!result.accepted) return res.status(429).json({ error: 'Please wait before requesting another code.', retryAfterSeconds: result.retryAfterSeconds });
+    if (!result.sent) return res.status(result.notFound ? 202 : 503).json({ message: 'If an older passwordless profile exists for this address, a verification code has been sent.', ...(!result.notFound ? { error: 'Email verification is temporarily unavailable.' } : {}) });
+    res.status(202).json({ message: 'If an older passwordless profile exists for this address, a verification code has been sent.' });
+  } catch (error) { next(error); }
+});
+app.post('/api/auth/legacy-password-setup/complete', async (req, res, next) => {
+  try {
+    if (!auth.configured) return res.status(503).json({ error: 'Authentication is temporarily unavailable.' });
+    const { email, otp, newPassword } = req.body || {};
+    if (typeof email !== 'string' || typeof otp !== 'string') return res.status(400).json({ error: 'Email and verification code are required.' });
+    const db = await loadDb();
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = db.users.find((item) => item.email === normalizedEmail && !item.passwordHash);
+    if (!user) return res.status(400).json({ error: 'The profile or verification code is invalid or expired.' });
+    const verification = await workflows.verifyOtp(db, normalizedEmail, otp, { allowVerified: true });
+    if (!verification.verified) return res.status(400).json({ error: 'The profile or verification code is invalid or expired.', attemptsRemaining: verification.attemptsRemaining });
+    const result = await auth.setLegacyPassword(db, { email: normalizedEmail, newPassword });
     const { status, ...body } = result;
     res.status(status).json(body);
   } catch (error) { next(error); }
@@ -204,16 +311,64 @@ app.post('/api/verification/verify-otp', async (req, res, next) => {
     res.status(result.verified ? 200 : 400).json({ verified: result.verified, attemptsRemaining: result.attemptsRemaining });
   } catch (error) { next(error); }
 });
-app.post('/api/activities/:activityId/register', async (req, res, next) => {
+app.post('/api/activities/:activityId/register', requireAuth, async (req, res, next) => {
   try {
-    const { userId } = req.body || {};
-    if (typeof userId !== 'string' || !userId.trim()) return res.status(400).json({ error: 'A user ID is required.' });
-    const db = await loadDb();
-    const user = db.users.find((item) => item.id === userId);
-    if (user && !(await authorizeOwnedProfile(req, res, user))) return;
-    const result = await workflows.registerForActivity(db, userId, req.params.activityId);
-    if (result.error) return res.status(result.status).json({ error: result.error });
-    res.status(result.duplicate ? 200 : 201).json({ registration: result.registration, activity: result.activity, emailSent: result.emailSent, emailConfigured: result.emailConfigured });
+    const result = await registerActivityWithConfirmation({ db, user: req.authUser, activityId: req.params.activityId, attendee: req.body?.attendee, saveDb, mailer });
+    if (result.status !== 201) return res.status(result.status).json(result);
+    res.status(201).json({ registration: result.registration, activity: result.activity, emailSent: result.emailSent, emailConfigured: result.emailConfigured });
+  } catch (error) { next(error); }
+});
+app.post('/api/activities/:activityId/registration-otp', requireAuth, async (req, res, next) => {
+  try {
+    const result = await sendActivityRegistrationOtp({ db, user: req.authUser, activityId: req.params.activityId, email: req.body?.email, saveDb, mailer });
+    const { status, ...body } = result;
+    res.status(status).json(body);
+  } catch (error) { next(error); }
+});
+app.post('/api/activities/:activityId/registration-otp/verify', requireAuth, async (req, res, next) => {
+  try {
+    const result = await verifyActivityRegistrationOtp({ db, user: req.authUser, activityId: req.params.activityId, email: req.body?.email, otp: req.body?.otp, saveDb });
+    const { status, ...body } = result;
+    res.status(status).json(body);
+  } catch (error) { next(error); }
+});
+app.post('/api/activities/:activityId/register/confirmation', requireAuth, async (req, res, next) => {
+  try {
+    const result = await resendActivityRegistrationConfirmation({ db, user: req.authUser, activityId: req.params.activityId, saveDb, mailer });
+    const { status, ...body } = result;
+    res.status(status).json(body);
+  } catch (error) { next(error); }
+});
+app.delete('/api/activities/:activityId/register', requireAuth, async (req, res, next) => {
+  try {
+    const result = cancelActivityRegistration(db, req.authUser, req.params.activityId);
+    if (result.status !== 200) return res.status(result.status).json(result);
+    await saveDb(db);
+    res.json({ registration: result.registration, activity: result.activity });
+  } catch (error) { next(error); }
+});
+app.post('/api/activities/:activityId/interactions', requireAuth, async (req, res, next) => {
+  try {
+    const result = setActivityReaction(db, req.authUser, req.params.activityId, req.body?.type);
+    if (result.status !== 200) return res.status(result.status).json(result);
+    await saveDb(db);
+    res.json({ interaction: result.interaction });
+  } catch (error) { next(error); }
+});
+app.post('/api/activities/:activityId/attendance', requireAuth, async (req, res, next) => {
+  try {
+    const result = markAttendance(db, req.authUser, req.params.activityId);
+    if (result.status !== 200) return res.status(result.status).json(result);
+    await saveDb(db);
+    res.json({ registration: result.registration });
+  } catch (error) { next(error); }
+});
+app.post('/api/activities/:activityId/feedback', requireAuth, async (req, res, next) => {
+  try {
+    const result = saveFeedback(db, req.authUser, req.params.activityId, req.body?.rating, req.body?.comment);
+    if (result.status !== 200) return res.status(result.status).json(result);
+    await saveDb(db);
+    res.json({ feedback: result.interaction });
   } catch (error) { next(error); }
 });
 app.get('/api/recommendations/:userId', async (req, res, next) => {
@@ -223,17 +378,21 @@ app.get('/api/recommendations/:userId', async (req, res, next) => {
     if (!user) return res.status(404).json({ error: 'Profile not found.' });
     if (!(await authorizeOwnedProfile(req, res, user))) return;
     const recentSearches = db.searches.filter((item) => item.userId === user.id).slice(-10).reverse();
-    res.json({ user: publicUser(user), activities: rankActivities(user, recentSearches), recentSearches });
+    const result = recommendActivities({ user, activities: db.activities, interactions: db.interactions, searches: recentSearches });
+    res.json({ user: publicUser(user), activities: result.recommendations, locationRequired: result.locationRequired, recentSearches });
   } catch (error) { next(error); }
 });
 app.post('/api/searches', async (req, res, next) => {
   try {
-    const { userId, query } = req.body || {};
+    const { userId: requestedUserId, query } = req.body || {};
     if (typeof query !== 'string' || query.trim().length < 2) return res.status(400).json({ error: 'Search must contain at least 2 characters.' });
     const db = await loadDb();
+    const identity = await auth.authenticate(req.get('authorization'));
+    const userId = identity?.user.id || requestedUserId;
     if (userId && !db.users.some((item) => item.id === userId)) return res.status(404).json({ error: 'Profile not found.' });
     if (userId) {
       const user = db.users.find((item) => item.id === userId);
+      if (user.passwordHash && !identity) { res.status(401).json({ error: 'Authentication required.' }); return; }
       if (!(await authorizeOwnedProfile(req, res, user))) return;
     }
     if (userId) {
@@ -247,7 +406,8 @@ app.post('/api/searches', async (req, res, next) => {
 });
 
 const scheduler = createNotificationScheduler({ loadDb, saveDb, mailer, activities });
-scheduler.start();
+if (process.env.DISABLE_NOTIFICATION_SCHEDULER === 'true') console.info('Activity notification scheduler disabled by configuration.');
+else scheduler.start();
 
 app.use((error, _req, res, _next) => {
   console.error(`API request failed (${error.code || 'REQUEST_ERROR'}).`);

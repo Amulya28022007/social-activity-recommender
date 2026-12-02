@@ -3,11 +3,13 @@ import nodemailer from 'nodemailer';
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 function formatActivity(activity) {
-  const date = new Date(activity.startsAt);
   const timeZone = activity.timeZone || 'Asia/Kolkata';
+  const date = new Date(activity.startsAt);
+  const time = (value) => new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone }).format(new Date(value));
   return {
     date: new Intl.DateTimeFormat('en-IN', { dateStyle: 'full', timeZone }).format(date),
-    time: new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone }).format(date),
+    startTime: time(activity.startsAt),
+    endTime: activity.endsAt ? time(activity.endsAt) : 'To be confirmed',
   };
 }
 
@@ -20,12 +22,17 @@ export const templates = {
     const name = escapeHtml(user.name);
     return { subject: 'Verify your Nearby email', text: `Hi ${user.name},\n\nYour Nearby verification code is ${otp}. It expires in ${expiresMinutes} minutes. If you didn't request this code, you can ignore this email.`, html: `<p>Hi ${name},</p><p>Your Nearby verification code is:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${otp}</p><p>This code expires in ${expiresMinutes} minutes. If you didn't request it, you can ignore this email.</p>` };
   },
+  activityRegistrationOtp(user, activity, otp, expiresMinutes) {
+    const name = escapeHtml(user.name);
+    const title = escapeHtml(activity.title);
+    return { subject: 'Verify your email for your Nearby activity registration', text: `Hi ${user.name},\n\nYour verification code for ${activity.title} is ${otp}. It expires in ${expiresMinutes} minutes. If you did not request this code, you can ignore this email.`, html: `<p>Hi ${name},</p><p>Use this code to verify your email for <strong>${title}</strong>:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${otp}</p><p>This code expires in ${expiresMinutes} minutes. If you did not request it, you can ignore this email.</p>` };
+  },
   passwordResetOtp(user, otp, expiresMinutes) {
     const name = escapeHtml(user.name);
     return { subject: 'Reset your Nearby password', text: `Hi ${user.name},\n\nYour Nearby password reset code is ${otp}. It expires in ${expiresMinutes} minutes. If you didn't request a reset, you can ignore this email.`, html: `<p>Hi ${name},</p><p>Your Nearby password reset code is:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${otp}</p><p>This code expires in ${expiresMinutes} minutes. If you didn't request a reset, you can ignore this email.</p>` };
   },
   activityConfirmation(user, activity) {
-    return activityMessage(user, activity, 'You are registered!', 'Your registration is confirmed for');
+    return { ...activityMessage(user, activity, 'Your Nearby activity registration is confirmed!', 'Your registration is confirmed for'), subject: 'Your Nearby activity registration is confirmed!' };
   },
   activityReminder(user, activity) {
     return activityMessage(user, activity, 'A Nearby reminder', 'This is a reminder for');
@@ -38,12 +45,15 @@ export const templates = {
 function activityMessage(user, activity, subject, intro) {
   const name = escapeHtml(user.name);
   const title = escapeHtml(activity.title);
-  const location = escapeHtml(activity.location);
-  const { date, time } = formatActivity(activity);
+  const location = escapeHtml(activity.venue ? `${activity.venue}${activity.address ? `, ${activity.address}` : ''}` : activity.location || 'Location to be confirmed');
+  const locationText = activity.venue ? `${activity.venue}${activity.address ? `, ${activity.address}` : ''}` : activity.location || 'Location to be confirmed';
+  const { date, startTime, endTime } = formatActivity(activity);
+  const nameText = user.name;
+  const introText = intro;
   return {
     subject: `${subject}: ${activity.title}`,
-    text: `Hi ${user.name},\n\n${intro}: ${activity.title}\nDate: ${date}\nTime: ${time}\nLocation: ${activity.location}\n\nSee you nearby!`,
-    html: `<p>Hi ${name},</p><p>${escapeHtml(intro)}:</p><p><strong>${title}</strong><br>Date: ${escapeHtml(date)}<br>Time: ${escapeHtml(time)}<br>Location: ${location}</p><p>See you nearby!</p>`,
+    text: `Hi ${nameText},\n\n${introText}: ${activity.title}\nDate: ${date}\nStart time: ${startTime}\nEnd time: ${endTime}\nVenue: ${locationText}\n\nSee you nearby!`,
+    html: `<p>Hi ${name},</p><p>${escapeHtml(intro)}:</p><p><strong>${title}</strong><br>Date: ${escapeHtml(date)}<br>Start time: ${escapeHtml(startTime)}<br>End time: ${escapeHtml(endTime)}<br>Venue: ${location}</p><p>See you nearby!</p>`,
   };
 }
 

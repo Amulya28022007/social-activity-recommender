@@ -10,6 +10,7 @@ const RESEND_DELAY_MS = 60_000;
 const RESEND_WINDOW_MS = 60 * 60_000;
 const MAX_RESET_SENDS = 5;
 const MAX_RESET_ATTEMPTS = 5;
+const PREFERRED_RADII_KM = [2, 5, 10, 15, 25, 50];
 const TOKEN_TTL_SECONDS = 15 * 60;
 const ISSUER = 'nearby-api';
 const AUDIENCE = 'nearby-client';
@@ -20,9 +21,13 @@ const cleanUser = (user) => ({
   name: user.name,
   email: user.email,
   emailVerified: user.emailVerified === true,
+  role: user.role || 'user',
   ageGroup: user.ageGroup || '',
   availability: user.availability || '',
   interests: user.interests || [],
+  preferredDistanceKm: PREFERRED_RADII_KM.includes(Number(user.preferredDistanceKm)) ? Number(user.preferredDistanceKm)
+    : PREFERRED_RADII_KM.reduce((closest, radius) => Math.abs(radius - Number(user.preferredDistanceKm || 25)) < Math.abs(closest - Number(user.preferredDistanceKm || 25)) ? radius : closest, 25),
+  location: user.location || null,
   createdAt: user.createdAt,
 });
 
@@ -55,6 +60,8 @@ export function createAuthService({ loadDb, saveDb, mailer, workflows, jwtSecret
     }
     if (input.ageGroup !== undefined && !['18-21', '22-25', '26-30', '30+'].includes(input.ageGroup)) return { status: 400, error: 'Select a valid age group.' };
     if (input.availability !== undefined && !['Weekdays', 'Weekends', 'Both'].includes(input.availability)) return { status: 400, error: 'Select a valid availability.' };
+    if (input.preferredDistanceKm !== undefined && !PREFERRED_RADII_KM.includes(input.preferredDistanceKm)) return { status: 400, error: 'Choose a preferred distance of 2, 5, 10, 15, 25, or 50 km.' };
+    if (input.accountType !== undefined && !['user', 'organizer'].includes(input.accountType)) return { status: 400, error: 'Select a valid account type.' };
     if (input.interests !== undefined && (!Array.isArray(input.interests) || input.interests.length > 20 || input.interests.some((item) => typeof item !== 'string' || !item.trim() || item.length > 60))) {
       return { status: 400, error: 'Choose up to 20 valid interests.' };
     }
@@ -73,8 +80,9 @@ export function createAuthService({ loadDb, saveDb, mailer, workflows, jwtSecret
     if (!user) {
       user = {
         id: randomUUID(), name, email, ageGroup: input.ageGroup || '',
-        availability: input.availability || '', interests: [], emailVerified: false,
-        role: 'user', authVersion: 0, createdAt: new Date(now()).toISOString(),
+        availability: input.availability || '', interests: [], preferredDistanceKm: input.preferredDistanceKm || 25, emailVerified: !mailer.configured,
+        ...(!mailer.configured ? { emailVerifiedAt: new Date(now()).toISOString() } : {}),
+        role: input.accountType || 'user', authVersion: 0, createdAt: new Date(now()).toISOString(),
       };
       db.users.push(user);
     }
@@ -84,7 +92,8 @@ export function createAuthService({ loadDb, saveDb, mailer, workflows, jwtSecret
       ageGroup: input.ageGroup ?? user.ageGroup ?? '',
       availability: input.availability ?? user.availability ?? '',
       interests: input.interests ? [...new Set(input.interests.map((interest) => interest.trim()))] : (user.interests || []),
-      role: user.role || 'user',
+      role: user.role || input.accountType || 'user',
+      preferredDistanceKm: input.preferredDistanceKm ?? user.preferredDistanceKm ?? 25,
       authVersion: user.authVersion || 0,
       passwordUpdatedAt: new Date(now()).toISOString(),
     });
@@ -113,6 +122,25 @@ export function createAuthService({ loadDb, saveDb, mailer, workflows, jwtSecret
       algorithm: 'HS256', expiresIn: TOKEN_TTL_SECONDS, jwtid: tokenId, issuer: ISSUER, audience: AUDIENCE,
     });
     return { status: 200, token, tokenType: 'Bearer', expiresIn: TOKEN_TTL_SECONDS, user: cleanUser(user) };
+  }
+
+  async function setLegacyPassword(db, input) {
+    if (!validEmail(input?.email) || !validPassword(input?.newPassword)) {
+      return { status: 400, error: !validPassword(input?.newPassword) ? passwordMessage : 'Enter a valid email address.' };
+    }
+    const email = input.email.trim().toLowerCase();
+    let user = db.users.find((item) => item.email === email);
+    if (!user || user.passwordHash) return { status: 409, error: 'This profile cannot be converted. Sign in or use password reset instead.' };
+    if (user.emailVerified !== true) return { status: 403, error: 'Verify the email address before setting a password.' };
+    const passwordHash = await bcrypt.hash(input.newPassword, 12);
+    user = db.users.find((item) => item.email === email);
+    if (!user || user.passwordHash) return { status: 409, error: 'This profile already has a password. Sign in or use password reset instead.' };
+    if (user.emailVerified !== true) return { status: 403, error: 'Verify the email address before setting a password.' };
+    user.passwordHash = passwordHash;
+    user.authVersion = user.authVersion || 0;
+    user.passwordUpdatedAt = new Date(now()).toISOString();
+    await saveDb(db);
+    return login(db, { email, password: input.newPassword });
   }
 
   async function authenticate(authorization) {
@@ -220,8 +248,8 @@ export function createAuthService({ loadDb, saveDb, mailer, workflows, jwtSecret
 
   async function updateProfile(db, user, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return { status: 400, error: 'Profile data must be an object.' };
-    const allowed = new Set(['name', 'ageGroup', 'availability', 'interests']);
-    if (Object.keys(input).some((key) => !allowed.has(key))) return { status: 400, error: 'Only name, age group, availability, and interests can be updated.' };
+    const allowed = new Set(['name', 'ageGroup', 'availability', 'interests', 'preferredDistanceKm']);
+    if (Object.keys(input).some((key) => !allowed.has(key))) return { status: 400, error: 'Only name, age group, availability, interests, and preferred distance can be updated.' };
     const updated = {};
     if ('name' in input) {
       if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 100) return { status: 400, error: 'Name must be 1–100 characters.' };
@@ -235,6 +263,10 @@ export function createAuthService({ loadDb, saveDb, mailer, workflows, jwtSecret
       if (!['Weekdays', 'Weekends', 'Both'].includes(input.availability)) return { status: 400, error: 'Select a valid availability.' };
       updated.availability = input.availability;
     }
+    if ('preferredDistanceKm' in input) {
+      if (!PREFERRED_RADII_KM.includes(input.preferredDistanceKm)) return { status: 400, error: 'Choose a preferred distance of 2, 5, 10, 15, 25, or 50 km.' };
+      updated.preferredDistanceKm = input.preferredDistanceKm;
+    }
     if ('interests' in input) {
       if (!Array.isArray(input.interests) || input.interests.length > 20 || input.interests.some((item) => typeof item !== 'string' || !item.trim() || item.length > 60)) return { status: 400, error: 'Choose up to 20 valid interests.' };
       updated.interests = [...new Set(input.interests.map((item) => item.trim()))];
@@ -244,7 +276,7 @@ export function createAuthService({ loadDb, saveDb, mailer, workflows, jwtSecret
     return { status: 200, user: cleanUser(user) };
   }
 
-  return { configured, register, login, authenticate, logout, forgotPassword, resetPassword, getProfile, updateProfile };
+  return { configured, register, login, setLegacyPassword, authenticate, logout, forgotPassword, resetPassword, getProfile, updateProfile };
 }
 
 export function createRequireAuth(auth) {

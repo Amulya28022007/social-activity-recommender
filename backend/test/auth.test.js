@@ -40,6 +40,15 @@ test('registration hashes password, starts OTP verification, and returns no secr
   assert.equal(h.sent.length, 2); // Welcome and email verification.
 });
 
+test('local signup remains usable when optional SMTP is not configured', async () => {
+  const h = createHarness();
+  h.auth = createAuthService({ loadDb: async () => h.db, saveDb: h.saveDb, mailer: { configured: false }, workflows: h.workflows, jwtSecret: JWT_SECRET, now: h.getTime });
+  const result = await h.auth.register(h.db, account);
+  assert.equal(result.status, 201);
+  assert.equal(result.user.emailVerified, true);
+  assert.equal((await h.auth.login(h.db, account)).status, 200);
+});
+
 test('duplicate account registration is rejected', async () => {
   const h = createHarness();
   await h.auth.register(h.db, account);
@@ -68,6 +77,37 @@ test('verified user can log in; incorrect and unverified credentials are rejecte
   assert.equal(login.status, 200);
   assert.equal(login.tokenType, 'Bearer');
   assert.equal((await h.auth.authenticate(`Bearer ${login.token}`)).user.email, account.email);
+});
+
+test('legacy passwordless profile can set a password after email OTP and then log in', async () => {
+  const h = createHarness();
+  const legacy = { id: 'legacy-1', name: 'Legacy User', email: 'legacy@example.com', emailVerified: true, interests: ['Sports'], authVersion: 0 };
+  h.db.users.push(legacy);
+
+  // Existing profiles may be verified already, so this recovery flow explicitly
+  // permits sending and consuming a fresh OTP for that verified email address.
+  const sent = await h.workflows.sendOtp(h.db, legacy.email, { allowVerified: true });
+  assert.equal(sent.sent, true);
+  const verificationEmail = h.sent.find((message) => message.subject === 'Verify your Nearby email');
+  const otp = verificationEmail.text.match(/code is (\d{6})/)[1];
+  assert.equal((await h.workflows.verifyOtp(h.db, legacy.email, otp, { allowVerified: true })).verified, true);
+
+  const password = 'Legacy-Secure-Password-123';
+  const setup = await h.auth.setLegacyPassword(h.db, { email: legacy.email, newPassword: password });
+  assert.equal(setup.status, 200);
+  assert.ok(setup.token);
+  assert.equal(setup.user.name, 'Legacy User');
+  assert.deepEqual(setup.user.interests, ['Sports']);
+  assert.equal('passwordHash' in setup.user, false);
+  assert.match(legacy.passwordHash, /^\$2[aby]\$12\$/);
+  assert.equal((await h.auth.login(h.db, { email: legacy.email, password })).status, 200);
+});
+
+test('legacy password setup cannot replace an existing password', async () => {
+  const h = createHarness();
+  await registerVerified(h);
+  const result = await h.auth.setLegacyPassword(h.db, { email: account.email, newPassword: 'Another-Secure-Password-456' });
+  assert.equal(result.status, 409);
 });
 
 test('expired JWT is rejected', async () => {
@@ -142,6 +182,16 @@ test('profile updates allow preference fields but reject protected account field
   assert.equal(blocked.status, 400);
   assert.equal(h.db.users[0].id, user.id);
   assert.equal(h.db.users[0].role, 'user');
+});
+
+test('preferred activity radius accepts only the six saved radius options', async () => {
+  const h = createHarness();
+  await registerVerified(h);
+  const selected = await h.auth.updateProfile(h.db, h.db.users[0], { preferredDistanceKm: 15 });
+  assert.equal(selected.status, 200);
+  assert.equal(selected.user.preferredDistanceKm, 15);
+  assert.equal(h.db.users[0].preferredDistanceKm, 15);
+  assert.equal((await h.auth.updateProfile(h.db, h.db.users[0], { preferredDistanceKm: 12 })).status, 400);
 });
 
 test('authenticated identity is bound to one account, not a caller-supplied user ID', async () => {

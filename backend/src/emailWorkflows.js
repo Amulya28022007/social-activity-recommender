@@ -54,11 +54,11 @@ export function createEmailWorkflows({ saveDb, mailer, activities, now = Date.no
     return { user: safeUser(user), created, emailSent: emailResult.sent, emailConfigured: mailer.configured };
   }
 
-  async function sendOtp(db, email) {
+  async function sendOtp(db, email, { allowVerified = false } = {}) {
     const normalizedEmail = email.trim().toLowerCase();
     return withOtpLock(normalizedEmail, async () => {
     const user = db.users.find((item) => item.email === normalizedEmail);
-    if (!user || user.emailVerified) return { accepted: true, sent: false, notFound: true };
+    if (!user || (user.emailVerified && !allowVerified)) return { accepted: true, sent: false, notFound: true };
     const current = now();
     const state = user.otpState || { windowStartedAt: current, sendsInWindow: 0 };
     if (current - state.windowStartedAt >= OTP_WINDOW_MS) {
@@ -91,12 +91,12 @@ export function createEmailWorkflows({ saveDb, mailer, activities, now = Date.no
     });
   }
 
-  async function verifyOtp(db, email, otp) {
+  async function verifyOtp(db, email, otp, { allowVerified = false } = {}) {
     const normalizedEmail = email.trim().toLowerCase();
     return withOtpLock(normalizedEmail, async () => {
     const user = db.users.find((item) => item.email === normalizedEmail);
     const state = user?.otpState;
-    if (!user || user.emailVerified || !state || !state.hash || state.usedAt || state.expiresAt <= now() || state.attempts >= OTP_MAX_ATTEMPTS) {
+    if (!user || (user.emailVerified && !allowVerified) || !state || !state.hash || state.usedAt || state.expiresAt <= now() || state.attempts >= OTP_MAX_ATTEMPTS) {
       return { verified: false, attemptsRemaining: 0 };
     }
     if (!/^\d{6}$/.test(otp)) {

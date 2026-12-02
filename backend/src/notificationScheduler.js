@@ -17,6 +17,7 @@ export function createNotificationScheduler({ loadDb, saveDb, mailer, activities
       for (const user of db.users || []) {
         const interests = (user.interests || []).map((value) => value.toLowerCase());
         const matches = activities.filter((activity) => {
+          if (activity.status && activity.status !== 'published') return false;
           const timeUntil = new Date(activity.startsAt).getTime() - current;
           const category = activity.category.toLowerCase();
           return timeUntil > 0 && timeUntil <= 7 * DAY_MS && interests.some((interest) => category.includes(interest) || interest.includes(category));
@@ -38,9 +39,10 @@ export function createNotificationScheduler({ loadDb, saveDb, mailer, activities
       // Reminders target confirmed activity registrations, and are durably
       // deduplicated by registration ID so restart does not send them again.
       for (const registration of db.activityRegistrations || []) {
+        if (registration.status && registration.status !== 'registered') continue;
         const user = db.users.find((item) => item.id === registration.userId);
         const activity = activities.find((item) => item.id === registration.activityId);
-        if (!user || !activity) continue;
+        if (!user || !activity || (activity.status && activity.status !== 'published')) continue;
         const timeUntil = new Date(activity.startsAt).getTime() - current;
         if (timeUntil <= 0 || timeUntil > leadMs) continue;
         await sendOnce({
