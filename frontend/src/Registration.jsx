@@ -1,193 +1,99 @@
+import { useState } from 'react';
+import { api, saveSession } from './api';
+import './Registration.css';
 
-import { useState } from "react";
-import "./Registration.css";
+const interestOptions = ['Sports', 'Music', 'Workshops', 'Food', 'Hangout', 'Adventure', 'Technology', 'Art'];
 
-function Registration({ onBack, onRegistered }) {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [ageGroup, setAgeGroup] = useState("");
-  const [availability, setAvailability] = useState("");
+export default function Registration({ onBack, onRegistered, mode: initialMode = 'register' }) {
+  const [mode, setMode] = useState(initialMode);
+  const [step, setStep] = useState('form');
+  const [form, setForm] = useState({ name: '', email: '', password: '', ageGroup: '', availability: '', preferredDistanceKm: '25', accountType: 'user' });
   const [interests, setInterests] = useState([]);
-  const [submitted, setSubmitted] = useState(false);
-  const [emailConfigured, setEmailConfigured] = useState(false);
-  const [emailSent, setEmailSent] = useState(false);
-  const [newProfile, setNewProfile] = useState(false);
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const update = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
 
-  const interestOptions = [
-    "Sports",
-    "Music",
-    "Workshops",
-    "Food",
-    "Hangouts",
-    "Adventure",
-    "Technology",
-    "Art",
-  ];
-
-  function handleInterest(interest) {
-    if (interests.includes(interest)) {
-      setInterests(interests.filter((item) => item !== interest));
-    } else {
-      setInterests([...interests, interest]);
-    }
-  }
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-
-    if (interests.length === 0) {
-      alert("Please select at least one interest.");
-      return;
-    }
-
-    setSaving(true);
-    setError("");
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('');
     try {
-      const response = await fetch("/api/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, ageGroup, availability, interests }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not create your profile.");
-      localStorage.setItem("nearbyUserId", result.user.id);
-      setEmailConfigured(result.emailConfigured);
-      setEmailSent(result.emailSent === true);
-      setNewProfile(response.status === 201);
-      onRegistered?.(result.user);
-      setSubmitted(true);
-    } catch (submitError) {
-      setError(submitError.message || "Could not reach the server. Please try again.");
-    } finally {
-      setSaving(false);
-    }
+      if (mode === 'register') {
+        const result = await api('/auth/register', { method: 'POST', body: JSON.stringify({ ...form, preferredDistanceKm: Number(form.preferredDistanceKm), interests }) });
+        if (result.user?.emailVerified) {
+          const session = await api('/auth/login', { method: 'POST', body: JSON.stringify({ email: form.email, password: form.password }) });
+          saveSession(session); onRegistered(session.user); onBack();
+        } else {
+          setStep('verify');
+          setNotice(result.verificationEmailSent ? `A verification code was sent to ${form.email}.` : `Account saved, but the verification email could not be delivered. Check SMTP settings, then request another code.`);
+        }
+      } else if (mode === 'login') {
+        const result = await api('/auth/login', { method: 'POST', body: JSON.stringify({ email: form.email, password: form.password }) });
+        saveSession(result); onRegistered(result.user); onBack();
+      } else if (mode === 'legacy-setup' && step === 'form') {
+        const result = await api('/auth/legacy-password-setup/send-code', { method: 'POST', body: JSON.stringify({ email: form.email }) });
+        setStep('legacy-otp'); setNotice(result.message || 'If an older passwordless profile exists, a code has been sent.');
+      } else if (mode === 'legacy-setup') {
+        const result = await api('/auth/legacy-password-setup/complete', { method: 'POST', body: JSON.stringify({ email: form.email, otp, newPassword: form.password }) });
+        saveSession(result); onRegistered(result.user); onBack();
+      } else if (mode === 'forgot') {
+        const result = await api('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: form.email }) });
+        setMode('reset'); setStep('form'); setNotice(result.message || 'If the account exists, a reset code was sent.');
+      } else {
+        await api('/auth/reset-password', { method: 'POST', body: JSON.stringify({ email: form.email, otp, newPassword: form.password }) });
+        setMode('login'); setStep('form'); setNotice('Password reset. Sign in with your new password.');
+      }
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
   }
 
-  if (submitted) {
-    return (
-      <div className="registration-overlay">
-        <div className="registration-card success-card">
-          <div className="success-icon">✓</div>
-
-          <h2>You're all set, {name}!</h2>
-
-          <p>Your profile and preferences have been saved.</p>
-
-          <p className={`email-result ${emailSent ? "email-result-success" : "email-result-warning"}`} role="status">
-            {emailSent ? (
-              <>Welcome email sent to <strong>{email}</strong>. Check your inbox and spam folder.</>
-            ) : !emailConfigured ? (
-              <>Your profile is saved, but no welcome email was sent to <strong>{email}</strong> because the backend email service is not configured. Add your SMTP settings to <code>backend/.env</code> and restart the backend.</>
-            ) : newProfile ? (
-              <>Your profile is saved, but the welcome email could not be delivered to <strong>{email}</strong>. Check the backend mail configuration and try again.</>
-            ) : (
-              <>Your profile is saved. A welcome email is sent only once per profile, so it was not sent again to <strong>{email}</strong>.</>
-            )}
-          </p>
-
-          <p className="success-note">Your activity recommendations are ready based on your preferences.</p>
-
-          <button
-            className="registration-submit"
-            onClick={onBack}
-          >
-            Back to homepage
-          </button>
-        </div>
-      </div>
-    );
+  async function verify() {
+    setBusy(true); setError('');
+    try {
+      const result = await api('/verification/verify-otp', { method: 'POST', body: JSON.stringify({ email: form.email, otp }) });
+      if (!result.verified) throw new Error(`That code is invalid or expired. ${result.attemptsRemaining} attempts remain.`);
+      const session = await api('/auth/login', { method: 'POST', body: JSON.stringify({ email: form.email, password: form.password }) });
+      saveSession(session); onRegistered(session.user); onBack();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
   }
 
-  return (
-    <div className="registration-overlay">
-      <div className="registration-card">
-        <button className="back-btn" onClick={onBack}>
-          ← Back
-        </button>
+  async function resend() {
+    setBusy(true); setError('');
+    try { await api('/verification/send-otp', { method: 'POST', body: JSON.stringify({ email: form.email }) }); setNotice('If the address can be verified, a new code has been sent.'); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
 
-        <p className="eyebrow">LET'S GET TO KNOW YOU</p>
-
-        <h2>Create your profile</h2>
-
-        <p className="registration-description">
-          Tell us a little about yourself so we can
-          recommend activities you'll enjoy.
-        </p>
-
-        <form onSubmit={handleSubmit}>
-          <label>Your name</label>
-          <input
-            type="text"
-            placeholder="Enter your name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
-          />
-
-          <label>Email address</label>
-          <input
-            type="email"
-            placeholder="Enter your email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            required
-          />
-
-          <label>Age group</label>
-          <select
-            value={ageGroup}
-            onChange={(event) => setAgeGroup(event.target.value)}
-            required
-          >
-            <option value="">Select your age group</option>
-            <option value="18-21">18–21</option>
-            <option value="22-25">22–25</option>
-            <option value="26-30">26–30</option>
-            <option value="30+">30+</option>
-          </select>
-
-          <label>What are your interests?</label>
-          <p className="field-hint">Select all that apply.</p>
-
-          <div className="interest-options">
-            {interestOptions.map((interest) => (
-              <button
-                type="button"
-                key={interest}
-                className={`interest-option ${
-                  interests.includes(interest) ? "selected" : ""
-                }`}
-                onClick={() => handleInterest(interest)}
-              >
-                {interests.includes(interest) ? "✓ " : "+ "}
-                {interest}
-              </button>
-            ))}
-          </div>
-
-          {error && <p className="form-error" role="alert">{error}</p>}
-
-          <label>When are you usually available?</label>
-          <select
-            value={availability}
-            onChange={(event) => setAvailability(event.target.value)}
-            required
-          >
-            <option value="">Select availability</option>
-            <option value="Weekdays">Weekdays</option>
-            <option value="Weekends">Weekends</option>
-            <option value="Both">Both weekdays and weekends</option>
-          </select>
-
-          <button type="submit" className="registration-submit" disabled={saving}>
-            {saving ? "Saving your profile…" : "Create my profile →"}
-          </button>
-        </form>
-      </div>
-    </div>
-  );
+  return <div className="registration-overlay"><div className="registration-card">
+    <button className="back-btn" onClick={onBack}>← Back</button>
+    <p className="eyebrow">NEARBY ACCOUNT</p>
+    <h2>{step === 'verify' ? 'Verify your email' : mode === 'register' ? 'Create your profile' : mode === 'login' ? 'Welcome back' : mode === 'forgot' ? 'Reset your password' : mode === 'legacy-setup' && step === 'form' ? 'Access an existing profile' : 'Choose a new password'}</h2>
+    {mode === 'legacy-setup' && step === 'form' && <p className="registration-description">If you created a Nearby profile before password sign-in was added, verify its email to choose a password.</p>}
+    {notice && <p className="email-result email-result-success" role="status">{notice}</p>}
+    {step === 'verify' ? <div className="auth-form">
+      <p className="registration-description">Enter the six-digit code sent to {form.email}. The code expires after 10 minutes.</p>
+      <label htmlFor="otp">Email verification code</label><input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="registration-submit" disabled={busy || otp.length !== 6} onClick={verify}>{busy ? 'Verifying…' : 'Verify and continue'}</button>
+      <button type="button" className="text-action" disabled={busy} onClick={resend}>Resend code</button>
+    </div> : <form onSubmit={submit}>
+      {mode === 'register' && <><label htmlFor="name">Your name</label><input id="name" autoComplete="name" value={form.name} onChange={update('name')} required maxLength="100" />
+        <label htmlFor="accountType">Account type</label><select id="accountType" value={form.accountType} onChange={update('accountType')}><option value="user">Activity participant</option><option value="organizer">Organiser</option></select></>}
+      <label htmlFor="email">Email address</label><input id="email" type="email" autoComplete="email" value={form.email} onChange={update('email')} required />
+      {mode !== 'forgot' && mode !== 'legacy-setup' && <><label htmlFor="password">Password</label><input id="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} minLength="10" maxLength="72" value={form.password} onChange={update('password')} required />{mode !== 'login' && <p className="field-hint">Use 10 or more characters.</p>}</>}
+      {mode === 'legacy-setup' && step === 'legacy-otp' && <><label htmlFor="legacyNewPassword">New password</label><input id="legacyNewPassword" type="password" autoComplete="new-password" minLength="10" maxLength="72" value={form.password} onChange={update('password')} required /><p className="field-hint">Choose at least 10 characters.</p><label htmlFor="legacyOtp">Email verification code</label><input id="legacyOtp" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} required /></>}
+      {mode === 'reset' && <><label htmlFor="resetOtp">Reset code</label><input id="resetOtp" inputMode="numeric" maxLength="6" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} required /></>}
+      {mode === 'register' && <><label htmlFor="ageGroup">Age group</label><select id="ageGroup" value={form.ageGroup} onChange={update('ageGroup')} required><option value="">Select age group</option>{['18-21', '22-25', '26-30', '30+'].map((item) => <option key={item}>{item}</option>)}</select>
+        <label>Interests</label><div className="interest-options">{interestOptions.map((item) => <button type="button" key={item} className={`interest-option ${interests.includes(item) ? 'selected' : ''}`} onClick={() => setInterests((old) => old.includes(item) ? old.filter((x) => x !== item) : [...old, item])}>{interests.includes(item) ? '✓ ' : '+ '}{item}</button>)}</div>
+        <label htmlFor="availability">Availability</label><select id="availability" value={form.availability} onChange={update('availability')} required><option value="">Select availability</option><option>Weekdays</option><option>Weekends</option><option>Both</option></select>
+        <label htmlFor="distance">Preferred activity radius</label><select id="distance" value={form.preferredDistanceKm} onChange={update('preferredDistanceKm')} required>{[2, 5, 10, 15, 25, 50].map((radius) => <option key={radius} value={radius}>{radius} km</option>)}</select></>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button type="submit" className="registration-submit" disabled={busy || (mode === 'register' && interests.length === 0) || (mode === 'reset' && otp.length !== 6) || (mode === 'legacy-setup' && step === 'legacy-otp' && otp.length !== 6)}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account →' : mode === 'login' ? 'Sign in →' : mode === 'forgot' ? 'Send reset code →' : mode === 'legacy-setup' ? step === 'form' ? 'Email me a verification code →' : 'Verify and set password →' : 'Reset password →'}</button>
+      {mode === 'login' && <button type="button" className="text-action" onClick={() => { setMode('forgot'); setError(''); setNotice(''); }}>Forgot password?</button>}
+      {mode === 'login' && <button type="button" className="text-action" onClick={() => { setMode('legacy-setup'); setStep('form'); setOtp(''); setError(''); setNotice(''); }}>Set a password for an existing profile</button>}
+      {mode === 'legacy-setup' && step === 'legacy-otp' && <button type="button" className="text-action" disabled={busy} onClick={async () => { setBusy(true); setError(''); try { const result = await api('/auth/legacy-password-setup/send-code', { method: 'POST', body: JSON.stringify({ email: form.email }) }); setNotice(result.message); } catch (e) { setError(e.message); } finally { setBusy(false); } }}>Resend verification code</button>}
+    </form>}
+    {step !== 'verify' && <div className="auth-switch">{mode === 'register' ? <>Already registered? <button onClick={() => { setMode('login'); setError(''); }}>Sign in</button></> : mode === 'login' ? <>New to Nearby? <button onClick={() => { setMode('register'); setError(''); }}>Create an account</button></> : <button onClick={() => { setMode('login'); setStep('form'); setOtp(''); setError(''); }}>Back to sign in</button>}</div>}
+  </div></div>;
 }
-
-export default Registration;

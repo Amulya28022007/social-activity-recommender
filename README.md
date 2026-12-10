@@ -1,15 +1,20 @@
-# social-activity-recommender
-A location-based social activity recommendation system that suggests nearby activities based on user interests, availability, distance and past interactions.
+# Nearby – Social Activity Recommender
 
-## Run locally
+Nearby is a React/Vite application backed by Express. It supports email-verified accounts, activity discovery and management, browser location, interaction history, distance-aware recommendations, and optional email notifications.
 
-The project has a Vite frontend and a Node API. Start both in separate terminals:
+## Start locally
+
+Use two terminal windows.
+
+Terminal 1, backend:
 
 ```sh
 cd backend
 npm install
 npm run dev
 ```
+
+Terminal 2, frontend:
 
 ```sh
 cd frontend
@@ -17,54 +22,60 @@ npm install
 npm run dev
 ```
 
-Vite forwards `/api` requests to `http://localhost:3001`. The API stores user profiles and search history in `backend/data/db.json` (created on first write). The supplied activities are sample events in Bengaluru; update `activities` in `backend/src/server.js` to add or change events.
+Open the URL printed by Vite, normally `http://localhost:5173`. Vite proxies `/api` requests to the backend on port `3001`.
 
-## Email notifications
+The backend reads `backend/.env` without replacing it. If you are setting up a new checkout, copy `backend/.env.example` to `backend/.env` and fill in your own values. Set a private `JWT_SECRET` of at least 32 bytes. Email settings are optional for local use. Without SMTP, new accounts are marked verified so the rest of the local app remains usable; with SMTP configured, account email verification is required. The actual `.env` file is ignored by Git.
 
-Copy `backend/.env.example` to `backend/.env` and set valid SMTP credentials and a sender address. The server checks every `NOTIFICATION_CHECK_MINUTES` for matching events starting in the next seven days, sends each user one email per matching event, and records sent notifications to avoid duplicates. Without SMTP settings, registration and recommendations still work and the API reports email as unconfigured.
+### Google Maps setup
 
-This starter uses a local JSON data file. For a deployed multi-instance service, replace it with a shared database and run notification scheduling as a single worker.
-
-## Email and registration APIs
-
-The server reads the existing SMTP settings from `backend/.env` and uses Gmail SMTP when configured. Keep that file private; the server never returns or logs SMTP credentials or OTP values. Existing environment values are left untouched.
-
-- `POST /api/register` saves or updates a profile and sends one welcome email for a newly created profile. Email failure does not undo registration.
-- `POST /api/verification/send-otp` with `{ "email": "..." }` sends a six-digit code. Codes expire after 10 minutes, are stored as salted scrypt hashes, and are limited to one request per minute and five per hour.
-- `POST /api/verification/verify-otp` with `{ "email": "...", "otp": "123456" }` verifies the address. Codes allow five attempts and cannot be reused.
-- `POST /api/activities/:activityId/register` with `{ "userId": "..." }` persists an activity registration before sending its confirmation. Duplicate registrations do not send duplicate confirmations.
-
-The scheduler checks every `NOTIFICATION_CHECK_MINUTES` and sends one reminder 24 hours before a registered activity starts. Activity timestamps include their UTC offset, and email dates use the event's `timeZone` when present (otherwise Asia/Kolkata). Sent reminder claims are saved in the JSON database so a server restart does not repeat them. The existing preference-based upcoming activity emails remain enabled.
-
-Run the mock-transport backend tests with `cd backend && npm test`. These cover email content, OTP expiry and limits, duplicate protection, persistence-before-send behavior, and restart-safe reminders. They do not send real email; verify Gmail delivery separately using credentials configured locally.
-
-## Authentication API
-
-Set a private `JWT_SECRET` of at least 32 bytes in `backend/.env` before using authentication. Passwords are hashed with bcrypt. Access tokens expire after 15 minutes; logout revokes the token in the local JSON store, and a password reset invalidates all earlier tokens for that account.
-
-- `POST /api/auth/register` with `{ "name", "email", "password", "ageGroup?", "availability?", "interests?" }` creates an account, sends the existing email verification OTP, and sends the welcome email. The response never includes the password hash or OTP.
-- `POST /api/auth/login` with `{ "email", "password" }` returns a bearer token only after email verification.
-- `POST /api/auth/logout` requires `Authorization: Bearer <token>` and revokes that token.
-- `POST /api/auth/forgot-password` with `{ "email" }` sends a reset OTP. `POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }` verifies it and sets the new password.
-- `GET /api/profile` and `PATCH /api/profile` require a bearer token. Profile updates accept only `name`, `ageGroup`, `availability`, and `interests`; account IDs, email, role, and credentials cannot be changed there.
-
-The current project has no MongoDB setup, so these routes use the existing local JSON store. The existing React pages are unchanged; the authentication endpoints are ready for a later frontend integration.
-
-## Development-only SMTP test
-
-The backend registers `GET /api/email-test` only when `NODE_ENV=development` (or when started with the `npm run dev` watch script and no explicit `NODE_ENV`). It only accepts loopback requests, verifies SMTP, then sends a test message to `SMTP_USER`; it is not registered in production.
-
-To test it, make sure `backend/.env` contains valid SMTP values, stop any backend already using port 3001, then run:
+The embedded Explore map uses the Google Maps JavaScript API and needs a browser API key. From the repository root:
 
 ```sh
-cd backend
-NODE_ENV=development npm start
+cp frontend/.env.example frontend/.env
 ```
 
-In a second terminal, call:
+Replace `VITE_GOOGLE_MAPS_API_KEY` with a key from a Google Cloud project. Enable **Maps JavaScript API** and billing for that project. In Google Cloud Console, restrict the key to **Websites (HTTP referrers)** and allow `http://localhost:5173/*`, `http://127.0.0.1:5173/*`, plus your deployed site origin. Under API restrictions, allow **Maps JavaScript API** only. The key is necessarily sent to browsers, so restrict it by both referrer and API. Restart Vite after changing the file. External Google Maps directions work without this API key. The map uses only the Maps JavaScript API; it does not request geocoding, routing, Places, or traffic services.
+
+Google Maps setup links: [create and restrict a Maps API key](https://developers.google.com/maps/documentation/javascript/get-api-key), [load the Maps JavaScript API](https://developers.google.com/maps/documentation/javascript/load-maps-js-api), and [Google Maps directions URLs](https://developers.google.com/maps/documentation/urls/get-started).
+
+## Database
+
+Mongoose models are provided for users, activities, activity registrations, interactions, search history, email events, sent notifications, and revoked tokens. Add a private `MONGODB_URI` in `backend/.env` to use MongoDB Atlas. Set `MONGODB_REQUIRED=true` if startup should fail instead of falling back when Atlas is unavailable.
+
+No Atlas URI was present when this implementation was completed, so the app defaults to `backend/data/db.json`. This local store is useful for a single-process college demo; use MongoDB for shared or deployed data. The initial sample activities are clearly marked as sample listings and have no coordinates, because their exact venues were not verified. They can be explored, but are not presented as geo-ranked recommendations.
+
+## Main features
+
+- Register with name, email, password, age group, interests, availability, a preferred 2/5/10/15/25/50 km radius, and participant/organiser account type.
+- Verify email with a short-lived, hashed OTP when SMTP is configured. Login issues a short-lived JWT; logout revokes the current token. Password reset uses a separate expiring OTP.
+- Use the profile editor to update preferences. Protected fields such as role and account ID cannot be edited there.
+- Grant browser location permission to update coordinates while the page is open. The page watches position changes, refreshes about every five minutes, recalculates activity distances and recommendations from the latest GPS point, and stops the watcher on logout or when location is disabled. It does not track users after the browser closes.
+- Explore can show the current GPS position, its accuracy circle, a selectable 5/10/25/50 km radius and category-coloured activity markers in Google Maps. Activities without coordinates appear separately and are never assigned a guessed marker; neighbourhood-level coordinates are labelled approximate. Map cards and markers stay in sync, and directions support driving, walking and cycling.
+- Browse activities, search, filter by category, like, skip, register, cancel, mark attendance, and submit feedback.
+- Organisers can create, edit, and delete their activities and see registrations for activities they own. They must provide verified coordinates and a valid event timezone.
+- Recommendations use the configured weights: interest 35%, distance 25%, availability 20%, interaction history 10%, and search/relevance 10%. Haversine distance and the user's maximum distance are applied. Past, full, skipped, already joined, and out-of-range activities are excluded.
+- Email notifications include welcome, email verification, activity registration confirmation, upcoming-interest notifications, and one reminder within 24 hours of an activity. Delivery errors do not undo account or activity registration. `NOTIFICATION_CHECK_MINUTES` controls scheduler checks.
+
+## API groups
+
+All routes are under `/api`.
+
+- Auth: `POST /auth/register`, `/auth/login`, `/auth/logout`, `/auth/forgot-password`, `/auth/reset-password`.
+- Email verification: `POST /verification/send-otp`, `/verification/verify-otp`.
+- Profile: `GET /profile`, `PATCH /profile`, `PATCH /profile/location`, and `GET /me/activity-state`.
+- Activities: `GET /activities`, `GET /activities/:id`, `POST /activities`, `PATCH /activities/:id`, `DELETE /activities/:id`.
+- Activity actions: `POST` and `DELETE /activities/:id/register`; `POST /activities/:id/interactions`, `/attendance`, and `/feedback`.
+- Recommendations/search: `GET /recommendations`, `POST /searches`.
+- Organiser: `GET /organizer/activities`, `GET /activities/:id/participants`.
+- Health: `GET /health`.
+
+The SMTP test route `GET /api/email-test` is available only in development mode and only from loopback.
+
+## Checks
 
 ```sh
-curl -i http://localhost:3001/api/email-test
+cd backend && npm test
+cd ../frontend && npm run lint && npm run build
 ```
 
-A successful response means the SMTP handshake/authentication succeeded and Nodemailer accepted the test message. Check the configured Gmail inbox (and spam folder). A `503` means SMTP is not configured; a `502` means the SMTP connection or send failed; a `429` means wait one minute before retrying. The response never includes SMTP credentials or the SMTP username.
+The automated backend tests cover authentication, OTPs, email failure behavior, activity registration and capacity, recommendation scoring and distance, preferred radius validation, and reminder deduplication.

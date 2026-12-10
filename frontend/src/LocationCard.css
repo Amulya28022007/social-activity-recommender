@@ -1,0 +1,72 @@
+.location-card-row {
+  width: 82%;
+  max-width: 1200px;
+  margin: 28px auto 12px;
+}
+
+.location-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 320px);
+  min-height: 300px;
+  padding: 24px;
+  overflow: hidden;
+  border: 1px solid #e0e9dc;
+  border-radius: 22px;
+  background: linear-gradient(150deg, #f4f7f0 0%, #edf3e9 100%);
+  color: #183d32;
+  box-shadow: 0 14px 38px #183d320d;
+}
+
+.location-card::after {
+  position: absolute;
+  right: -36px;
+  bottom: -58px;
+  width: 150px;
+  height: 150px;
+  border: 1px solid #cdddc8;
+  border-radius: 50%;
+  content: '';
+  pointer-events: none;
+}
+
+.location-card-topline { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.location-card-icon { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 15px; background: #dfeadd; color: #285b49; }
+.location-card-icon svg,.location-card-primary svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.location-enabled { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid #d6e5d2; border-radius: 999px; background: #fff9; color: #315f43; font-size: 11px; font-weight: 700; }
+.location-enabled i { width: 7px; height: 7px; border-radius: 50%; background: #5c9a67; box-shadow: 0 0 0 3px #5c9a671a; }
+.location-card h2 { margin: 22px 0 7px; font: 700 23px/1.15 'Outfit', sans-serif; letter-spacing: -.3px; }
+.location-card-description { max-width: 240px; margin: 0 0 20px; color: #66746c; font-size: 13px; line-height: 1.6; }
+.location-card-place { display: flex; flex: 1; flex-direction: column; gap: 4px; min-height: 90px; padding: 2px 0 14px; }
+.location-card-place strong { font: 700 20px/1.25 'Outfit', sans-serif; }
+.location-card-place > span { color: #50645a; font-size: 14px; }
+.location-card-place > small { color: #78877d; font-size: 12px; }
+.location-card-place .location-area-note { margin-top: 5px; font-size: 10px; }
+.location-card-place .location-place-pending { margin: 0; color: #718077; font-size: 13px; }
+.location-card-place .location-coordinates { color: #78877d; font-size: 11px; font-variant-numeric: tabular-nums; }
+.location-card-primary { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; width: 100%; border: 0; border-radius: 12px; background: #214e3d; color: white; font: 600 13px 'DM Sans',sans-serif; cursor: pointer; transition: background .18s ease, transform .18s ease; }
+.location-card-primary:hover:not(:disabled) { transform: translateY(-1px); background: #2b634e; }
+.location-card-primary:focus-visible,.location-card-clear:focus-visible { outline: 3px solid #d08d4f; outline-offset: 3px; }
+.location-card-primary:disabled { opacity: .7; cursor: wait; }
+.location-card-clear { position: relative; z-index: 1; align-self: center; margin-top: 9px; border: 0; background: transparent; color: #6f7d72; font: 500 11px 'DM Sans',sans-serif; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.location-card-actions { position: relative; z-index: 1; margin-top: auto; }
+.location-card-loading { display: flex; flex: 1; align-items: center; gap: 10px; color: #617169; font-size: 13px; }
+.location-refreshing { display: flex; align-items: center; gap: 9px; }
+.location-spinner { width: 18px; height: 18px; flex: 0 0 auto; border: 2px solid #d3dfd0; border-top-color: #315f49; border-radius: 50%; animation: location-spin .75s linear infinite; }
+.location-card-error { position: relative; z-index: 1; margin: 9px 0 0; color: #873a32; font-size: 11px; line-height: 1.5; }
+.location-card-denied { border-color: #eed4cf; background: linear-gradient(150deg, #fff9f7, #fff3ef); }
+.location-card-denied .location-card-icon { background: #f7e4df; color: #8d493d; }
+.location-card-attribution { position: relative; z-index: 1; margin-top: auto; padding-top: 12px; color: #8a968e; font-size: 9px; line-height: 1.4; }
+.location-card-place + .location-card-actions + .location-card-attribution { margin-top: 10px; }
+.location-card-attribution a { color: inherit; text-underline-offset: 2px; }
+@keyframes location-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 800px) {
+  .location-card-row { width: 86%; }
+}
+
+@media (max-width: 600px) {
+  .location-card-row { width: 90%; margin-top: 20px; }
+  .location-card { width: 100%; min-height: 270px; }
+}
