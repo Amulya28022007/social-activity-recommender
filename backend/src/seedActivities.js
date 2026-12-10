@@ -1,21 +1,24 @@
+// Demo listings point at real venues sourced from OpenStreetMap. They remain
+// sample activities (sample: true) with approximate flags until an organiser
+// confirms the exact booking details.
 const sampleRows = [
-  ['badminton-buddies', 'Badminton Buddies', 'Sports', 'Whitefield Sports Centre (demo venue)', 'Whitefield, Bengaluru', '2026-12-05T17:00:00+05:30', 'Meet new people and enjoy a friendly badminton session.', 12.9698, 77.75],
-  ['coffee-conversations', 'Coffee & Conversations', 'Hangout', 'Brookefield Cafe District (demo venue)', 'Brookefield, Bengaluru', '2026-12-06T16:00:00+05:30', 'A relaxed coffee meetup to connect with new people.', 12.9698, 77.715],
-  ['beginner-art-workshop', 'Beginner Art Workshop', 'Workshops', 'Marathahalli Community Studio (demo venue)', 'Marathahalli, Bengaluru', '2026-12-12T11:00:00+05:30', 'Explore your creative side in a beginner-friendly session.', 12.956, 77.701],
-  ['indie-music-evening', 'Indie Music Evening', 'Music', 'Indiranagar Live Room (demo venue)', 'Indiranagar, Bengaluru', '2026-12-13T18:30:00+05:30', 'Discover local artists and enjoy a laid-back live set.', 12.9784, 77.6408],
-  ['street-food-walk', 'Bengaluru Street Food Walk', 'Food', 'VV Puram Food Street (demo venue)', 'VV Puram, Bengaluru', '2026-12-19T17:30:00+05:30', 'Sample local favorites with a small group of food lovers.', 12.9547, 77.5684],
-  ['sunrise-trail', 'Sunrise Nature Trail', 'Adventure', 'Nandi Hills (demo meeting point)', 'Nandi Hills, Karnataka', '2026-12-20T05:30:00+05:30', 'Start the day outdoors on an easy guided hike.', 13.3702, 77.6835],
-  ['tech-build-night', 'Community Build Night', 'Technology', 'Koramangala Makerspace (demo venue)', 'Koramangala, Bengaluru', '2026-12-26T16:00:00+05:30', 'Bring an idea, meet makers, and build something together.', 12.9352, 77.6245],
-  ['weekend-football', 'Weekend Football', 'Sports', 'HSR Layout Community Ground (demo venue)', 'HSR Layout, Bengaluru', '2026-12-27T08:00:00+05:30', 'A casual, all-levels game followed by breakfast.', 12.9116, 77.6474],
+  ['badminton-buddies', 'Badminton Buddies', 'Sports', 'PowerPlay Two Sports Centre', 'PowerPlay Two Sports Centre, Seetharampalya Road, Marathahalli, Bengaluru', '2026-12-05T17:00:00+05:30', 'Meet new people and enjoy a friendly badminton session.', 12.98135, 77.71411],
+  ['coffee-conversations', 'Coffee & Conversations', 'Hangout', 'Third Wave Coffee Roasters', 'Third Wave Coffee Roasters, Kundalahalli Main Road, Brookefield, Bengaluru', '2026-12-06T16:00:00+05:30', 'A relaxed coffee meetup to connect with new people.', 12.96322, 77.71718],
+  ['beginner-art-workshop', 'Beginner Art Workshop', 'Workshops', 'Mugdha Art Studio', 'Mugdha Art Studio, Service Road, Ashwath Nagar, Marathahalli, Bengaluru', '2026-12-12T11:00:00+05:30', 'Explore your creative side in a beginner-friendly session.', 12.96022, 77.70169],
+  ['indie-music-evening', 'Indie Music Evening', 'Music', 'LBB – Life Behind Bars', 'LBB – Life Behind Bars, 100 Feet Road, Indiranagar, Bengaluru', '2026-12-13T18:30:00+05:30', 'Discover local artists and enjoy a laid-back live set.', 12.98339, 77.64042],
+  ['street-food-walk', 'Bengaluru Street Food Walk', 'Food', 'V. V. Puram Food Street', 'V. V. Puram Food Street, Old Market Street, VV Puram, Bengaluru', '2026-12-19T17:30:00+05:30', 'Sample local favorites with a small group of food lovers.', 12.95134, 77.57742],
+  ['sunrise-trail', 'Sunrise Nature Trail', 'Adventure', 'Sunrise Viewpoint', 'Sunrise Viewpoint, Nandi Hill Road, Nandi Hills, Karnataka', '2026-12-20T05:30:00+05:30', 'Start the day outdoors on an easy guided hike.', 13.36809, 77.68317],
+  ['tech-build-night', 'Community Build Night', 'Technology', 'Infomart Tech Park', 'Infomart Tech Park, 5th Cross Road, Adugodi, Bengaluru', '2026-12-26T16:00:00+05:30', 'Bring an idea, meet makers, and build something together.', 12.936, 77.62126],
+  ['weekend-football', 'Weekend Football', 'Sports', 'Roots Football School', 'Roots Football School, 14th Main Road, HSR Layout, Bengaluru', '2026-12-27T08:00:00+05:30', 'A casual, all-levels game followed by breakfast.', 12.9232, 77.63908],
 ];
 
-const demoEvents = sampleRows.map(([id, title, category, venue, area, startsAt, description, latitude, longitude]) => ({
+const demoEvents = sampleRows.map(([id, title, category, venue, address, startsAt, description, latitude, longitude]) => ({
   id,
   title,
   description,
   category,
   venue,
-  address: `${area} — demonstration listing; exact venue to be confirmed`,
+  address,
   latitude,
   longitude,
   coordinatesApproximate: true,

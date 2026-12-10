@@ -66,7 +66,8 @@
 }
 
 .registration-card input,
-.registration-card select {
+.registration-card select,
+.auth-form input {
   width: 100%;
   padding: 13px;
   border: 1px solid #dce4dc;
@@ -184,6 +185,11 @@
 .email-result code {
   font-size: 0.92em;
 }
+
+.auth-switch, .text-action { color: #607268; font-size: 13px; text-align: center; margin-top: 15px; }
+.auth-switch button, .text-action { border: 0; background: transparent; color: #285b49; cursor: pointer; font-weight: 700; }
+.text-action { display: block; margin: 14px auto 0; }
+.auth-form { display: flex; flex-direction: column; gap: 10px; }
 
 @media (max-width: 600px) {
   .registration-card {
